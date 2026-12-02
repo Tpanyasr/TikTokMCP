@@ -3,36 +3,25 @@
 A learning-focused, MCP-powered application for generating original short-form videos and uploading user-approved content to TikTok. The goal is a natural-language creator workflow, beginning with original stick-figure animations.
 
 ## Status
-React frontend, FastAPI backend, development sandbox and OAuth are reported working. The next milestone is authenticated video upload and status tracking. MCP, LLM integration, video generation and scheduling are planned. See [roadmap](docs/ROADMAP.md) and [architecture](docs/ARCHITECTURE.md).
+The React frontend and FastAPI backend implement TikTok OAuth, approved inbox upload and session-scoped status tracking. Automated tests mock TikTok. A live sandbox upload remains to be verified. MCP, LLM integration, video generation and scheduling are planned. See [roadmap](docs/ROADMAP.md) and [architecture](docs/ARCHITECTURE.md).
 
 ## Local / Codespaces setup
 Prerequisites: Node.js/npm, Python, Git. Initial Codespace had Node 24.22.2 and Python 3.14.2; use compatible versions for dependencies. A two-core Codespace is sufficient for initial API development.
 
-From the repository root, run both existing services with:
+From the repository root, install dependencies and run both services:
 
 ```bash
+python -m venv backend/.venv # first setup only
+backend/.venv/bin/python -m pip install -r backend/requirements.txt
+npm ci --prefix frontend
 ./dev.sh
 ```
 
-The script starts Vite on port 5173 and FastAPI on port 8000, forwards termination to both processes, and removes neither server's local data. Alternatively, use two terminals:
+The script starts Vite on fixed port 5173 and FastAPI on loopback port 8000. It stops both processes when either exits or the script is interrupted. In Codespaces it prints the forwarded HTTPS browser URL and the matching TikTok callback URL.
 
-**Backend**
-```bash
-cd backend
-python -m venv .venv # only if it does not already exist
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
-```
+The dev container forwards only port 5173 by default. In an existing Codespace, check the **Ports** tab and forward 5173 manually if needed. Open its **Forwarded Address** in the browser. Keep 5173 private for development and only make it public temporarily if TikTok needs to fetch a website verification file. Remove any existing forward for port 8000. The forwarding proxy supplies browser-facing HTTPS while Vite serves HTTP inside the Codespace. [GitHub Codespaces port forwarding](https://docs.github.com/en/codespaces/developing-in-a-codespace/forwarding-ports-in-your-codespace)
 
-**Frontend**
-```bash
-cd frontend
-npm install
-npm run dev -- --host 0.0.0.0
-```
-
-A root `dev.sh` convenience launcher is planned, not assumed to exist.
+Outside Codespaces, `http://localhost:5173` serves the local UI. TikTok OAuth and uploads require an HTTPS frontend with a registered callback on that same origin.
 
 ## Environment variables
 Configure these as GitHub Codespaces Secrets with access to this repository, or in a local ignored `.env` file for local development. Use only TikTok Dev sandbox values. Restart the Codespace after changing its secrets when necessary.
@@ -50,15 +39,15 @@ Never commit real secrets or tokens. Rotate any exposed credentials. Verify conf
 curl http://localhost:8000/health
 curl http://localhost:8000/tiktok/config/status
 ```
-Expected responses: `{"status":"healthy"}` and `{"configured":true}`. Open forwarded port 5173 in a browser; confirm frontend displays healthy backend. Click Connect TikTok and authorize the sandbox target account. Confirm profile display. In-memory session storage means a backend restart may require reauthentication.
+Expected responses: `{"status":"healthy"}` and `{"configured":true}`. Open the forwarded HTTPS URL for port 5173 and confirm the frontend displays a healthy backend. Click **Connect TikTok**, authorize the sandbox target account, and confirm the profile appears. To verify the inbox workflow manually, select a small original MP4, click **Prepare Upload**, review the preview, then approve and upload. Check **Check Upload Status** and verify the inbox notification in TikTok. A backend restart clears sessions and pending approvals.
 
-Keep port 8000 private. Port 5173 may need public access for TikTok website verification; be aware that proxied API endpoints are also exposed. Avoid unnecessary public visibility and use authenticated endpoints.
+If preparation returns 403 for an invalid origin, compare the browser address with the HTTPS origin of `TIKTOK_REDIRECT_URI`. The browser address, registered callback and configured callback must agree on scheme, host and port. Opening a localhost tunnel or an old Codespace URL produces a different browser origin. Reopen the correct forwarded URL and reconnect TikTok there. Public visibility on port 5173 also exposes the proxied API.
 
 ## Testing
 Run:
 
 ```bash
-backend/.venv/bin/python -m pytest -q tests
+backend/.venv/bin/python -B -m pytest -q tests
 cd frontend && npm run lint && npm run build
 ```
 

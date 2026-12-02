@@ -1,6 +1,6 @@
 # Creator Studio AI — Roadmap
 
-Baseline: December 1, 2026. Status reflects the user's reported development progress, not an independent repository inspection. `[x]` means confirmed in conversation; `[ ]` means TBD or not yet verified.
+Status includes reported sandbox setup and verified repository behavior. Live sandbox upload is tracked separately from mocked tests.
 
 ## Goal
 From a natural-language prompt, create an original vertical stick-figure video with narration/subtitles and metadata, preview it, and upload it to an authorized TikTok account with the required user approval. Learn MCP and AI agent engineering along the way. Full unattended public posting is not a guaranteed deliverable.
@@ -28,12 +28,14 @@ From a natural-language prompt, create an original vertical stick-figure video w
 - [x] Track publish IDs per authenticated session; add status endpoint with ownership checks.
 - [x] Add React video selection, preview, explicit upload approval and status/error UI.
 - [x] Mock external requests in tests; run frontend lint/build and backend tests.
+- [x] Remove duplicate upload routes and add regression coverage for HTTPS origin validation, OAuth sessions and one-time approval.
 - [ ] User manually tests an original small MP4 in sandbox and confirms upload/inbox status.
 
 **Acceptance:** An authorized user can explicitly upload a selected video and inspect its processing status. Draft upload is not public publishing. No credentials exposed and no unauthorized access to upload records.
 
 ## TBD — development and security foundation
 - [x] Add root `dev.sh` to start both servers, handle cleanup/signals and use existing venv; document usage.
+- [x] Configure frontend-only Codespaces port forwarding and print the HTTPS browser and callback URLs at startup.
 - [x] Confirm `.gitignore` excludes secrets, virtual environments, generated media and local database files.
 - [ ] Add logout/disconnection, session expiry cleanup, one-time OAuth state handling, token refresh and secure persistent token storage before durable automation.
 - [ ] Review public forwarded port exposure, API authorization, CSRF and rate limits.
