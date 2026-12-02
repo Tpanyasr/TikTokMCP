@@ -74,7 +74,9 @@ Browser calls relative `/api/...`; Vite removes `/api` before forwarding to `htt
 ## OAuth and trust boundaries
 The prototype uses in-memory sessions and secure HttpOnly cookies. Backend restarts clear sessions and approvals. The OAuth callback uses the registered frontend HTTPS origin and `/api/auth/tiktok/callback`. FastAPI verifies the OAuth state cookie before exchanging the code and clears it after successful authentication.
 
-Codespaces forwards Vite on port 5173. FastAPI listens on loopback port 8000. Vite rewrites the upstream `Host` header and preserves the browser `Origin` header. Both upload POSTs require an authenticated session and exactly one `Origin` matching the HTTPS origin of `TIKTOK_REDIRECT_URI`. Missing and mismatched origins receive 403. An unusable HTTPS callback configuration fails closed. The check uses server configuration and the browser Origin header, independently of proxy host headers.
+Codespaces forwards Vite on port 5173. FastAPI listens on loopback port 8000. Both upload POSTs require an authenticated session and its CSRF token in `X-CSRF-Token`. The frontend reads the token from the authenticated, non-cacheable profile response and keeps it in memory. OAuth creates a fresh token for each session.
+
+FastAPI normally requires the request `Origin` to match the HTTPS OAuth callback origin. The Codespaces forwarding proxy can rewrite it to `http://localhost:5173`. FastAPI accepts that exact value only when the callback origin matches the current Codespace's forwarded origin from server environment variables, `Sec-Fetch-Site` is `same-origin`, and the `Referer` starts with the configured HTTPS origin followed by a slash. The session CSRF token remains required. [GitHub community report](https://github.com/orgs/community/discussions/147513)
 
 Preparation stores the validated bytes and their SHA-256 digest under a session-owned approval ID. The upload route consumes that ID before calling TikTok so the same approval cannot trigger another transfer. Publish IDs and status are scoped to the originating session.
 

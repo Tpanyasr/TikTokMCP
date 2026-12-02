@@ -5,11 +5,12 @@ import logging
 import httpx
 
 from urllib.parse import urlsplit
-from fastapi import FastAPI, Request, HTTPException, UploadFile, File
+from fastapi import FastAPI, Request, Response, HTTPException, UploadFile, File
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
 from config import (
+    CODESPACES_FRONTEND_ORIGIN,
     TIKTOK_CLIENT_KEY,
     TIKTOK_CLIENT_SECRET,
     TIKTOK_REDIRECT_URI
@@ -128,6 +129,7 @@ async def tiktok_callback(
     session_id = secrets.token_urlsafe(32)
 
     sessions[session_id] = {
+        "csrf_token": secrets.token_urlsafe(32),
         "tokens": tokens,
         "profile": profile,
         "expires_at": time.time() + SESSION_TTL
@@ -160,7 +162,8 @@ async def tiktok_callback(
 
 
 @app.get("/tiktok/profile")
-def tiktok_profile(request: Request):
+def tiktok_profile(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     session_id = request.cookies.get("session_id")
     session = sessions.get(session_id)
 
@@ -173,7 +176,8 @@ def tiktok_profile(request: Request):
 
     return {
         "connected": True,
-        "profile": session["profile"]
+        "profile": session["profile"],
+        "csrf_token": session["csrf_token"],
     }
 
 
@@ -226,11 +230,43 @@ def validate_upload_origin(request: Request):
     if port is not None and port != 443:
         allowed_origin += f":{port}"
 
-    if request.headers.getlist("origin") != [allowed_origin]:
+    origins = request.headers.getlist("origin")
+    fetch_site = request.headers.getlist("sec-fetch-site")
+    if origins == [allowed_origin] and fetch_site in ([], ["same-origin"]):
+        return
+
+    # Codespaces can rewrite Origin to the port's internal HTTP address.
+    # Referer still identifies the HTTPS page that initiated the request.
+    referers = request.headers.getlist("referer")
+    if (
+        CODESPACES_FRONTEND_ORIGIN == allowed_origin
+        and origins == ["http://localhost:5173"]
+        and fetch_site == ["same-origin"]
+        and len(referers) == 1
+        and referers[0].startswith(f"{allowed_origin}/")
+    ):
+        return
+
+    raise HTTPException(
+        status_code=403,
+        detail="Invalid request origin. Open the app using its configured HTTPS URL."
+    )
+
+
+def require_upload_session(request: Request):
+    session = require_session(request)
+    validate_upload_origin(request)
+
+    tokens = request.headers.getlist("x-csrf-token")
+    if len(tokens) != 1 or not secrets.compare_digest(
+        tokens[0].encode(), session["csrf_token"].encode()
+    ):
         raise HTTPException(
             status_code=403,
-            detail="Invalid request origin. Open the app using its configured HTTPS URL."
+            detail="Invalid upload security token. Reload the page and try again."
         )
+
+    return session
 
 
 def validate_mp4(video_bytes: bytes):
@@ -265,8 +301,7 @@ async def prepare_tiktok_upload(
     request: Request,
     file: UploadFile = File(...)
 ):
-    session = require_session(request)
-    validate_upload_origin(request)
+    session = require_upload_session(request)
 
     try:
         if file.content_type != "video/mp4":
@@ -316,8 +351,7 @@ async def tiktok_upload(
     request: Request,
     approval: UploadApproval
 ):
-    session = require_session(request)
-    validate_upload_origin(request)
+    session = require_upload_session(request)
 
     pending_uploads = session.setdefault(
         "pending_uploads", {}

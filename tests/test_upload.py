@@ -16,6 +16,7 @@ CALLBACK = f"{ORIGIN}/api/auth/tiktok/callback"
 @pytest.fixture(autouse=True)
 def configure_app(monkeypatch):
     monkeypatch.setattr(main, "TIKTOK_REDIRECT_URI", CALLBACK)
+    monkeypatch.setattr(main, "CODESPACES_FRONTEND_ORIGIN", None)
     main.sessions.clear()
     yield
     main.sessions.clear()
@@ -26,9 +27,14 @@ def mp4_bytes():
 
 
 def signed_client(session_id="test-session"):
-    client = TestClient(main.app, base_url=ORIGIN, headers={"Origin": ORIGIN})
+    csrf_token = f"csrf-{session_id}"
+    client = TestClient(
+        main.app, base_url=ORIGIN,
+        headers={"Origin": ORIGIN, "X-CSRF-Token": csrf_token},
+    )
     client.cookies.set("session_id", session_id)
     main.sessions[session_id] = {
+        "csrf_token": csrf_token,
         "tokens": {"access_token": "test-token"},
         "profile": {"open_id": "open-id", "display_name": "Test"},
         "expires_at": 9_999_999_999,
@@ -134,6 +140,7 @@ def test_status_record_is_owned_by_session(monkeypatch):
     [("Origin", "http://test-space-5173.app.github.dev")],
     [("Origin", f"{ORIGIN}.example.com")],
     [("Origin", ORIGIN), ("Origin", ORIGIN)],
+    [("Origin", ORIGIN), ("Sec-Fetch-Site", "same-site")],
 ])
 def test_upload_posts_reject_untrusted_origins(origin_headers):
     client = signed_client()
@@ -158,6 +165,64 @@ def test_upload_posts_reject_untrusted_origins(origin_headers):
         headers=origin_headers,
     )
     assert response.status_code == 403
+    assert list(main.sessions["test-session"]["pending_uploads"]) == [approval]
+
+
+@pytest.mark.parametrize(("codespaces_origin", "referer", "fetch_site", "accepted"), [
+    (ORIGIN, f"{ORIGIN}/", "same-origin", True),
+    (None, f"{ORIGIN}/", "same-origin", False),
+    ("https://other-space-5173.app.github.dev", f"{ORIGIN}/", "same-origin", False),
+    (ORIGIN, "", "same-origin", False),
+    (ORIGIN, f"{ORIGIN}.example.com/", "same-origin", False),
+    (ORIGIN, f"{ORIGIN}@example.com/", "same-origin", False),
+    (ORIGIN, f"{ORIGIN}/", "", False),
+    (ORIGIN, f"{ORIGIN}/", "cross-site", False),
+])
+def test_codespaces_rewritten_origin(monkeypatch, codespaces_origin, referer, fetch_site, accepted):
+    monkeypatch.setattr(main, "CODESPACES_FRONTEND_ORIGIN", codespaces_origin)
+    monkeypatch.setattr(main, "upload_video", fake_upload)
+    client = signed_client()
+    files = {"file": ("clip.mp4", mp4_bytes(), "video/mp4")}
+    approval = client.post("/tiktok/upload/prepare", files=files).json()["approval_id"]
+    headers = {
+        "Origin": "http://localhost:5173",
+        "Referer": referer,
+        "Sec-Fetch-Site": fetch_site,
+        "X-Forwarded-Host": "test-space-5173.app.github.dev",
+        "X-Forwarded-Proto": "https",
+    }
+    prepare = client.post("/tiktok/upload/prepare", files=files, headers=headers)
+    upload = client.post("/tiktok/upload", json={"approval_id": approval}, headers=headers)
+    assert prepare.status_code == upload.status_code == (200 if accepted else 403)
+    replay = client.post("/tiktok/upload", json={"approval_id": approval})
+    assert replay.status_code == (404 if accepted else 200)
+
+
+@pytest.mark.parametrize("token_headers", [
+    [],
+    [("X-CSRF-Token", "wrong")],
+    [("X-CSRF-Token", "csrf-different-session")],
+    [("X-CSRF-Token", "csrf-test-session"), ("X-CSRF-Token", "csrf-test-session")],
+])
+@pytest.mark.parametrize("rewritten_origin", [False, True])
+def test_upload_posts_require_session_csrf_token(monkeypatch, token_headers, rewritten_origin):
+    client = signed_client()
+    signed_client("different-session")
+    files = {"file": ("clip.mp4", mp4_bytes(), "video/mp4")}
+    approval = client.post("/tiktok/upload/prepare", files=files).json()["approval_id"]
+    del client.headers["X-CSRF-Token"]
+    if rewritten_origin:
+        monkeypatch.setattr(main, "CODESPACES_FRONTEND_ORIGIN", ORIGIN)
+        client.headers.update({
+            "Origin": "http://localhost:5173",
+            "Referer": f"{ORIGIN}/",
+            "Sec-Fetch-Site": "same-origin",
+        })
+    prepared = client.post("/tiktok/upload/prepare", files=files, headers=token_headers)
+    uploaded = client.post("/tiktok/upload", json={"approval_id": approval}, headers=token_headers)
+    assert prepared.status_code == uploaded.status_code == 403
+    assert "security token" in prepared.json()["detail"]
+    assert "security token" in uploaded.json()["detail"]
     assert list(main.sessions["test-session"]["pending_uploads"]) == [approval]
 
 
@@ -215,13 +280,16 @@ def test_oauth_session_can_prepare_upload(monkeypatch):
     assert "HttpOnly" in session_cookie
     replay = client.get(callback, params={"code": "test-code", "state": state})
     assert replay.status_code == 400
-    assert client.get("/tiktok/profile").json() == {
-        "connected": True, "profile": {"open_id": "test-account"}
-    }
+    profile = client.get("/tiktok/profile")
+    assert profile.headers["Cache-Control"] == "no-store"
+    account = profile.json()
+    assert account["connected"] is True
+    assert account["profile"] == {"open_id": "test-account"}
+    assert account["csrf_token"] == main.sessions[client.cookies["session_id"]]["csrf_token"]
     prepared = client.post(
         "/tiktok/upload/prepare",
         files={"file": ("clip.mp4", mp4_bytes(), "video/mp4")},
-        headers={"Origin": ORIGIN},
+        headers={"Origin": ORIGIN, "X-CSRF-Token": account["csrf_token"]},
     )
     assert prepared.status_code == 200
 
