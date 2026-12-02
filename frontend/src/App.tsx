@@ -13,8 +13,9 @@ function App() {
   const [backendStatus, setBackendStatus] =
     useState('Checking...')
 
-  const [profile, setProfile] =
-    useState<TikTokProfile | null>(null)
+  const [account, setAccount] =
+    useState<{ profile: TikTokProfile; csrf_token: string } | null>(null)
+  const profile = account?.profile
 
   const [loading, setLoading] = useState(true)
 
@@ -34,10 +35,10 @@ function App() {
       })
       .then((data) => {
         if (data.connected) {
-          setProfile(data.profile)
+          setAccount(data)
         }
       })
-      .catch(() => setProfile(null))
+      .catch(() => setAccount(null))
       .finally(() => setLoading(false))
   }, [])
 
@@ -84,7 +85,7 @@ function App() {
           </button>
         </div>
       )}
-      {profile && <VideoUpload />}
+      {account && <VideoUpload csrfToken={account.csrf_token} />}
     </main>
   )
 }

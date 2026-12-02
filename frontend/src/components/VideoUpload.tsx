@@ -17,7 +17,7 @@ interface PreparedUpload {
   sha256: string
 }
 
-export default function VideoUpload() {
+export default function VideoUpload({ csrfToken }: { csrfToken: string }) {
   const [file, setFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState('')
   const [preparing, setPreparing] = useState(false)
@@ -51,6 +51,7 @@ export default function VideoUpload() {
     try {
       const response = await fetch('/api/tiktok/upload/prepare', {
         method: 'POST',
+        headers: { 'X-CSRF-Token': csrfToken },
         body: formData,
       })
       const data = await response.json()
@@ -76,7 +77,10 @@ export default function VideoUpload() {
     try {
       const response = await fetch('/api/tiktok/upload', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': csrfToken,
+        },
         body: JSON.stringify({ approval_id: prepared.approval_id }),
       })
 
