@@ -1,0 +1,16 @@
+{
+  "name": "TikTokMCP",
+  "image": "mcr.microsoft.com/devcontainers/universal:2",
+  "forwardPorts": [5173],
+  "portsAttributes": {
+    "5173": {
+      "label": "TikTokMCP frontend",
+      "onAutoForward": "notify",
+      "requireLocalPort": true
+    },
+    "8000": {
+      "label": "FastAPI (internal)",
+      "onAutoForward": "ignore"
+    }
+  }
+}

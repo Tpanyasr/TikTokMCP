@@ -1,7 +1,7 @@
 # Creator Studio AI — Architecture
 
-## Current baseline (reported)
-React/TypeScript/Vite frontend, FastAPI/Python backend, httpx TikTok client, Codespaces Secrets, TikTok Dev sandbox. The frontend health check and OAuth were reported working. The actual repository has not been independently inspected. Upload, MCP, LLM, rendering and durable persistence are planned, not confirmed.
+## Current implementation
+React/TypeScript/Vite serves the frontend and FastAPI uses httpx for TikTok OAuth, inbox video transfer and status. OAuth and upload behavior are covered by mocked tests. Live sandbox upload verification, MCP, LLM integration, rendering and durable persistence remain pending.
 
 ```mermaid
 flowchart TD
@@ -24,7 +24,7 @@ flowchart TD
 |---|---|
 | Frontend | Prompt UI, profile, file selection, previews, explicit approval, status and execution trace |
 | FastAPI | HTTP routing, OAuth/session authorization, validation, orchestration and API responses |
-| TikTok service | OAuth exchange, profile, future upload/status and refresh; handles HTTP details |
+| TikTok service | OAuth exchange, profile, inbox video transfer and upload status |
 | Agent orchestrator (planned) | LLM interaction, tool schemas, bounded execution loop, approval gates and tracing |
 | MCP client/server (planned) | Discover and call typed tools using standard protocol; not a replacement for REST or authorization |
 | Domain services (planned) | Reusable business logic shared across FastAPI and MCP |
@@ -49,9 +49,10 @@ TikTokMCP/
     .venv/                 # Local, ignored
   mcp_servers/             # Planned implementation
   storage/                 # Local generated media, ignored
-  tests/                   # Planned automated tests
+  tests/                   # Backend regression tests
   README.md
-  dev.sh                   # Planned convenience script
+  dev.sh                   # Development launcher
+  .devcontainer/           # Codespaces port forwarding
 ```
 
 ## HTTP contract
@@ -71,7 +72,11 @@ Browser calls relative `/api/...`; Vite removes `/api` before forwarding to `htt
 | POST | `/agent/run` | Proposed bounded agent execution endpoint |
 
 ## OAuth and trust boundaries
-The current prototype uses server-side in-memory sessions and secure HttpOnly cookies. Reloads lose sessions; token refresh and durable storage are TBD. OAuth callback uses the frontend HTTPS origin and `/api/auth/tiktok/callback` so Vite forwards it to FastAPI. Use the registered exact URI. Sandbox target account authorization is distinct from application OAuth. Do not send tokens or raw OAuth errors to the frontend or LLM. Ensure state is validated and consumed, session ownership enforced, and expiry handled. Restrict external effects with server-side approval, CSRF protection and least privilege. Codespaces port 5173 may be public for TikTok verification; its proxy exposes backend routes despite private port 8000.
+The prototype uses in-memory sessions and secure HttpOnly cookies. Backend restarts clear sessions and approvals. The OAuth callback uses the registered frontend HTTPS origin and `/api/auth/tiktok/callback`. FastAPI verifies the OAuth state cookie before exchanging the code and clears it after successful authentication.
+
+Codespaces forwards Vite on port 5173. FastAPI listens on loopback port 8000. Vite rewrites the upstream `Host` header and preserves the browser `Origin` header. Both upload POSTs require an authenticated session and exactly one `Origin` matching the HTTPS origin of `TIKTOK_REDIRECT_URI`. Missing and mismatched origins receive 403. An unusable HTTPS callback configuration fails closed. The check uses server configuration and the browser Origin header, independently of proxy host headers.
+
+Preparation stores the validated bytes and their SHA-256 digest under a session-owned approval ID. The upload route consumes that ID before calling TikTok so the same approval cannot trigger another transfer. Publish IDs and status are scoped to the originating session.
 
 ## Planned MCP contract
 Start with one local stdio server exposing a small set of tools; split servers only if justified. Use explicit per-session trusted identity or isolated tool context; never use a global active account in a multi-user process. A separate MCP process cannot directly read FastAPI's in-memory session dictionary: design a shared authorized service boundary or secure per-session bridge before enabling upload tools.

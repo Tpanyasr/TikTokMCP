@@ -148,7 +148,7 @@ export default function VideoUpload() {
       <input
         type="file"
         accept="video/mp4"
-        disabled={uploading}
+        disabled={preparing || uploading}
         onChange={(event) => {
           const nextFile = event.target.files?.[0] || null
           if (previewUrlRef.current) {

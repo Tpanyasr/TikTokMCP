@@ -1,18 +1,29 @@
 #!/usr/bin/env bash
 
-set -u
+set -eu
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHON="$ROOT_DIR/backend/.venv/bin/python"
+VITE="$ROOT_DIR/frontend/node_modules/.bin/vite"
+
+if [[ ! -x "$PYTHON" || ! -x "$VITE" ]]; then
+  echo "Install the backend and frontend dependencies first. See README.md." >&2
+  exit 1
+fi
+
+if [[ -n "${CODESPACE_NAME:-}" && -n "${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-}" ]]; then
+  BROWSER_URL="https://${CODESPACE_NAME}-5173.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}"
+  printf 'Open in browser: %s\n' "$BROWSER_URL"
+  printf 'TikTok sandbox callback: %s/api/auth/tiktok/callback\n' "$BROWSER_URL"
+else
+  printf 'Open in browser: http://localhost:5173 (local UI)\n'
+  printf 'TikTok OAuth and upload require the configured HTTPS browser URL.\n'
+fi
+
 BACKEND_PID=""
 FRONTEND_PID=""
-CLEANED_UP=false
 
 cleanup() {
-  if [[ "$CLEANED_UP" == "true" ]]; then
-    return
-  fi
-  CLEANED_UP=true
-
   if [[ -n "$FRONTEND_PID" ]] && kill -0 "$FRONTEND_PID" 2>/dev/null; then
     kill -TERM "$FRONTEND_PID" 2>/dev/null || true
   fi
@@ -24,19 +35,17 @@ cleanup() {
   [[ -n "$BACKEND_PID" ]] && wait "$BACKEND_PID" 2>/dev/null || true
 }
 
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 cd "$ROOT_DIR/backend"
-"$ROOT_DIR/backend/.venv/bin/python" -m uvicorn main:app \
-  --host 127.0.0.1 --port 8000 --reload &
+"$PYTHON" -B -m uvicorn main:app \
+  --host 127.0.0.1 --port 8000 --reload --no-access-log &
 BACKEND_PID=$!
 
 cd "$ROOT_DIR/frontend"
-npm run dev -- --host 0.0.0.0 &
+"$VITE" &
 FRONTEND_PID=$!
 
-echo "Frontend: http://localhost:5173"
-echo "Backend:  http://127.0.0.1:8000"
-
 wait -n "$BACKEND_PID" "$FRONTEND_PID"
-exit $?
